@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Notification sound</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    width: 1737px; height: 1101px; overflow: hidden;
+    font-family: "Segoe UI", Inter, system-ui, -apple-system, sans-serif;
+    background: #fcfcfc; color: #17171a; -webkit-font-smoothing: antialiased;
+  }
+  .app { display: flex; width: 1737px; height: 1101px; }
+  .rail {
+    width: 187px; flex: 0 0 187px; background: #f2f2f2; border-right: 1px solid #e8e8ea;
+    padding: 12px 10px 14px; display: flex; flex-direction: column; gap: 2px;
+  }
+  .brand { display: flex; align-items: center; gap: 9px; height: 38px; padding: 0 8px 8px; }
+  .logo {
+    width: 22px; height: 22px; border-radius: 6px; flex: 0 0 22px;
+    background: linear-gradient(135deg, #6e7bf2, #a371f7);
+    color: #fff; font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center;
+  }
+  .brand-name { font-size: 13.5px; font-weight: 600; letter-spacing: -0.01em; }
+  .brand-search { margin-left: auto; color: #8a8a90; display: flex; }
+  .item {
+    display: flex; align-items: center; gap: 9px; height: 32px; padding: 0 9px;
+    border-radius: 7px; color: #3a3a3f; font-size: 12.5px; text-decoration: none;
+  }
+  .item.active { background: #e6e6e9; color: #17171a; font-weight: 550; }
+  .ic-wrap { width: 16px; height: 16px; display: flex; color: #6b6b70; }
+  .item.active .ic-wrap { color: #17171a; }
+  .ic { width: 16px; height: 16px; }
+  .rail-foot { margin-top: auto; display: flex; flex-direction: column; gap: 2px; }
+  .page { flex: 1; min-width: 0; display: flex; flex-direction: column; background: #fcfcfc; }
+  .head { padding: 20px 28px 16px; border-bottom: 1px solid #ececee; background: #f7f7f7; }
+  .headline { display: flex; align-items: baseline; gap: 10px; }
+  .title { margin: 0; font-size: 17px; font-weight: 600; letter-spacing: -0.01em; }
+  .sub { font-size: 12px; color: #8a8a90; }
+  .body { flex: 1; padding: 26px 28px; }
+  .card {
+    max-width: 900px; background: #ffffff; border: 1px solid #e9e9ec; border-radius: 12px;
+    padding: 4px 22px 10px; box-shadow: 0 1px 2px rgba(20,20,30,.03);
+  }
+  .intro { margin: 18px 0 14px; font-size: 13px; line-height: 1.45; color: #6b6b70; max-width: 760px; }
+  .row {
+    display: flex; align-items: center; justify-content: space-between; gap: 28px;
+    padding: 16px 0; border-top: 1px solid #f0f0f2;
+  }
+  .row:first-of-type { border-top: 0; }
+  .rtext { min-width: 0; }
+  .rtitle { font-size: 13.5px; font-weight: 550; color: #17171a; }
+  .rdesc { margin-top: 3px; font-size: 12.5px; line-height: 1.4; color: #8a8a90; max-width: 500px; }
+  .controls { display: flex; align-items: center; gap: 10px; flex: 0 0 auto; }
+  .btn {
+    height: 30px; padding: 0 11px; border: 1px solid #d9d9dc; border-radius: 8px; background: #fbfbfb;
+    color: #17171a; font: inherit; font-size: 12.5px; font-weight: 500; display: inline-flex; align-items: center;
+  }
+  .slider { position: relative; width: 170px; height: 18px; display: flex; align-items: center; }
+  .slider .track { width: 100%; height: 4px; border-radius: 999px; background: #e4e4e8; position: relative; }
+  .slider .fill { position: absolute; left: 0; top: 0; bottom: 0; width: 40%; border-radius: 999px; background: #4c8dff; }
+  .slider .knob {
+    position: absolute; left: 40%; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px;
+    border-radius: 50%; background: #fff; border: 2px solid #4c8dff; box-shadow: 0 1px 2px rgba(20,20,30,.12);
+  }
+  .pct { width: 42px; text-align: right; font-size: 12.5px; color: #3a3a3f; font-variant-numeric: tabular-nums; }
+  .select {
+    height: 30px; min-width: 224px; padding: 0 10px; border: 1px solid #d9d9dc; border-radius: 8px;
+    background: #fbfbfb; font-size: 12.5px; color: #17171a; display: inline-flex; align-items: center; justify-content: space-between; gap: 12px;
+  }
+  .select .chev { color: #8a8a90; display: flex; }
+  .toggle { width: 36px; height: 20px; border-radius: 999px; background: #4c8dff; position: relative; flex: 0 0 36px; }
+  .toggle .knob { position: absolute; right: 2px; top: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(20,20,30,.18); }
+  .foot { margin: 16px 2px 0; font-size: 12px; color: #8a8a90; }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="rail">
+    <div class="brand">
+      <div class="logo">H</div><span class="brand-name">Hermes Agent</span>
+      <span class="brand-search"><svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7" cy="7" r="4"/><path d="M10 10l3 3"/></svg></span>
+    </div>
+    <a class="item"><span class="ic-wrap"><svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5h10a1.5 1.5 0 0 1 1.5 1.5v5A1.5 1.5 0 0 1 13 12.5H7l-3 2.5v-2.5H3A1.5 1.5 0 0 1 1.5 11V6A1.5 1.5 0 0 1 3 4.5Z"/></svg></span><span>Chats</span></a><a class="item"><span class="ic-wrap"><svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="10" height="7" rx="2"/><path d="M8 2.5v2.5M5.5 15l1-3M10.5 15l-1-3"/></svg></span><span>Agents</span></a><a class="item"><span class="ic-wrap"><svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2v4M10 2v4M4 6h8v2a4 4 0 0 1-4 4 4 4 0 0 1-4-4V6ZM8 12v2"/></svg></span><span>Connections</span></a><a class="item"><span class="ic-wrap"><svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="2.5" width="5" height="5" rx="1"/><rect x="8.5" y="2.5" width="5" height="5" rx="1"/><rect x="2.5" y="8.5" width="5" height="5" rx="1"/><rect x="8.5" y="8.5" width="5" height="5" rx="1"/></svg></span><span>Hermes Market</span></a><a class="item"><span class="ic-wrap"><svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.5h4l1.5 2h5.5v6a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-8Z"/></svg></span><span>Library</span></a><a class="item"><span class="ic-wrap"><svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.2l2.2 1.3"/></svg></span><span>Scheduled</span></a><a class="item"><span class="ic-wrap"><svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 9.5h3l1 2h3l1-2h3"/><path d="M3.5 3.5h9l1 6v3a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-3l1-6Z"/></svg></span><span>Inbox</span></a>
+    <div class="rail-foot"><a class="item"><span class="ic-wrap"><svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11.5h8l-1-1.6V7a3 3 0 0 0-6 0v2.9l-1 1.6Z"/><path d="M6.5 13.5a1.5 1.5 0 0 0 3 0"/></svg></span><span>Notifications</span></a><a class="item active"><span class="ic-wrap"><svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="2.2"/><path d="M8 2.5v1.6M8 11.9v1.6M2.5 8h1.6M11.9 8h1.6M4.1 4.1l1.1 1.1M10.8 10.8l1.1 1.1M11.9 4.1l-1.1 1.1M5.2 10.8l-1.1 1.1"/></svg></span><span>Settings</span></a></div>
+  </aside>
+
+  <main class="page">
+    <header class="head">
+      <div class="headline"><h1 class="title">Notification sound</h1><span class="sub">Settings → Plugins</span></div>
+    </header>
+    <div class="body">
+      <div class="card">
+        <p class="intro">Plays when an agent turn finishes or Hermes needs your answer. Choose a sound and its volume. While this plugin has a sound, it turns Hermes’ own notification sounds off automatically.</p>
+        <div class="row">
+          <div class="rtext"><div class="rtitle">Volume</div><div class="rdesc">Every sound is first brought to the same peak level. Above 100% it gets louder without clipping.</div></div>
+          <div class="controls">
+            <div class="slider"><div class="track"><div class="fill"></div></div><div class="knob"></div></div>
+            <span class="pct">80%</span>
+            <span class="btn">Test</span>
+          </div>
+        </div>
+        <div class="row">
+          <div class="rtext"><div class="rtitle">Sound source</div></div>
+          <div class="controls">
+            <div class="select"><span>Windows system sound</span><span class="chev">▾</span></div>
+          </div>
+        </div>
+        <div class="row">
+          <div class="rtext"><div class="rtitle">Current: Windows Notify System Generic.wav</div><div class="rdesc">The default is loaded with one click; “Other…” opens C:\Windows\Media directly.</div></div>
+          <div class="controls">
+            <span class="btn">Default Windows sound</span>
+            <span class="btn">Other from Windows…</span>
+          </div>
+        </div>
+        <div class="row">
+          <div class="rtext"><div class="rtitle">Play when Hermes needs you</div><div class="rdesc">Approvals, questions and connection requests.</div></div>
+          <div class="controls"><div class="toggle"><div class="knob"></div></div></div>
+        </div>
+        <div class="row">
+          <div class="rtext"><div class="rtitle">Mute Hermes’ own sounds</div><div class="rdesc">Silences every Hermes sound, including OS notification sounds, while this plugin has a sound to play.</div></div>
+          <div class="controls"><div class="toggle"><div class="knob"></div></div></div>
+        </div>
+      </div>
+      <p class="foot">Sounds longer than 10 seconds fade out. A turn you stop yourself plays nothing.</p>
+    </div>
+  </main>
+</div>
+</body>
+</html>

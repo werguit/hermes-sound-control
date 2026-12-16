@@ -1,0 +1,13 @@
+name: sound-control
+version: 1.1.0
+manifest_version: 2
+api_version: 1
+description: >-
+  Volume control and sound picker for the Hermes Desktop turn-completion and needs-you cues:
+  play the Windows system notification sound or your own audio file, peak-
+  normalised and adjustable in volume.
+author: werguit
+license: MIT
+homepage: https://github.com/werguit/hermes-sound-control
+tags: [desktop, sound, notifications, volume]
+requires_hermes: ">=1.0.0"
