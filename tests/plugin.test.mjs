@@ -4,30 +4,51 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { beforeEach, test } from 'node:test'
 
-const MUTE = 'hermes.desktop.hapticsMuted'
 const CONFIG = 'hermes.plugin.sound-control.config'
 const source = readFileSync(new URL('../desktop/plugin.js', import.meta.url), 'utf8').replace(/^import .*$/gm, '')
 const tick = () => new Promise(resolve => setTimeout(resolve, 10))
 
-let store, files, starts, claims, claimAnswer, loads = 0
+let store, files, starts, lastGain, rejectDecode, loads = 0
 
 class FakeAudioContext {
   state = 'running'
   currentTime = 0
   destination = {}
+
   async decodeAudioData() {
+    if (rejectDecode) {
+      throw new Error('EncodingError')
+    }
+
     return { numberOfChannels: 1, duration: 1, getChannelData: () => new Float32Array([0, 0.25, -0.1]) }
   }
+
+  createBuffer(_channels, frames, rate) {
+    const data = new Float32Array(frames)
+
+    return { numberOfChannels: 1, duration: frames / rate, getChannelData: () => data }
+  }
+
   createBufferSource() {
-    return { connect() {}, start: () => starts.push(this.gain), stop() {} }
+    return { buffer: null, connect() {}, start: () => starts.push(lastGain), stop() {}, onended: null }
   }
+
   createGain() {
-    const node = { connect() {}, disconnect() {}, gain: { setValueAtTime: value => (this.gain = value) } }
-    return node
+    return {
+      connect() {},
+      disconnect() {},
+      gain: {
+        setValueAtTime: value => (lastGain = value),
+        linearRampToValueAtTime() {}
+      }
+    }
   }
+
   createWaveShaper() {
-    return { connect() {}, disconnect() {} }
+    return { curve: null, connect() {}, disconnect() {} }
   }
+
+  async resume() {}
   async close() {}
 }
 
@@ -35,26 +56,13 @@ beforeEach(() => {
   store = new Map()
   files = new Map()
   starts = []
-  claims = []
-  claimAnswer = true
-  globalThis.localStorage = {
-    getItem: key => store.get(key) ?? null,
-    setItem: (key, value) => store.set(key, String(value)),
-    removeItem: key => store.delete(key)
-  }
-  globalThis.StorageEvent = class {}
-  globalThis.window = {
-    AudioContext: FakeAudioContext,
-    dispatchEvent() {},
-    hermesDesktop: {
-      readFileDataUrl: async () => 'data:audio/wav;base64,AAAA',
-      claimAmbientCue: async key => (claims.push(key), claimAnswer)
-    }
-  }
+  lastGain = null
+  rejectDecode = false
+  globalThis.window = { AudioContext: FakeAudioContext }
 })
 
 /** One window (or one app start) running the plugin. */
-async function load({ settle = true } = {}) {
+async function load() {
   const url = `data:text/javascript;base64,${Buffer.from(`${source}\n// ${(loads += 1)}`).toString('base64')}`
   const { default: plugin } = await import(url)
   const disposers = []
@@ -72,91 +80,120 @@ async function load({ settle = true } = {}) {
       writeText: async (_folder, name, text) => (files.set(name, text), { ok: true })
     }
   })
-  if (settle) await tick()
+  await tick()
+
   return {
     dispose: () => disposers.forEach(fn => fn()),
-    emit: async (type, event = {}) => {
-      store.delete('hermes.plugin.sound-control.lastPlayed')
+    emit: async (type, event = {}, { fresh = true } = {}) => {
+      if (fresh) {
+        store.delete('hermes.plugin.sound-control.lastPlayed')
+      }
+
       listeners[type]({ type, session_id: 's1', payload: {}, ...event })
       await tick()
     }
   }
 }
 
-test('mutes while loaded and restores on unload', async () => {
+const saveConfig = patch => store.set(CONFIG, JSON.stringify(patch))
+
+test('does not touch the raw bridge or app-wide preferences', () => {
+  for (const banned of ['hermesDesktop', 'hapticsMuted', 'claimAmbientCue', 'readFileDataUrl', 'localStorage']) {
+    assert.ok(!source.includes(banned), `plugin.js must not use ${banned}`)
+  }
+})
+
+test('plays the built-in chime out of the box, normalised', async () => {
   const win = await load()
-  assert.equal(store.get(MUTE), 'true')
-  win.dispose()
-  assert.equal(store.get(MUTE), 'false')
+  await win.emit('message.complete')
+  assert.equal(starts.length, 1)
+  assert.ok(lastGain > 0.8, `gain ${lastGain}`)
+  assert.ok(lastGain <= 0.8 * 20, `gain ${lastGain}`)
 })
 
-test('restores after an app restart that never unloaded the plugin', async () => {
-  await load()
-  const restarted = await load()
-  restarted.dispose()
-  assert.equal(store.get(MUTE), 'false')
-})
-
-test('two windows: disabling in both leaves Hermes audible', async () => {
-  const first = await load()
-  const second = await load()
-  first.dispose()
-  second.dispose()
-  assert.equal(store.get(MUTE), 'false')
-})
-
-test("keeps the user's own mute", async () => {
-  store.set(MUTE, 'true')
+test('plays a stored sound at the normalised volume', async () => {
+  files.set('system-sound.txt', 'data:audio/wav;base64,AAAA')
+  saveConfig({ source: 'system', systemRev: 1, volume: 0.8 })
   const win = await load()
-  win.dispose()
-  assert.equal(store.get(MUTE), 'true')
+  await win.emit('message.complete')
+  assert.equal(starts.length, 1)
+  assert.ok(Math.abs(lastGain - 0.8 * (0.89 / 0.25)) < 1e-9)
 })
 
-test('repairs the mute left behind by 1.0.0', async () => {
-  store.set(MUTE, 'true')
-  store.set(CONFIG, JSON.stringify({ systemName: 'x.wav' }))
+test('volume above 100% goes through the limiter', async () => {
+  saveConfig({ source: 'builtin', volume: 2 })
   const win = await load()
-  win.dispose()
-  assert.equal(store.get(MUTE), 'false')
+  await win.emit('message.complete')
+  assert.equal(starts.length, 1)
+  assert.ok(lastGain <= 20)
 })
 
-test('does not mute when the selected source has no sound', async () => {
-  store.set(CONFIG, JSON.stringify({ source: 'custom', schema: 2 }))
-  await load()
-  assert.notEqual(store.get(MUTE), 'true')
-})
-
-test('unloading during start does not mute afterwards', async () => {
-  const win = await load({ settle: false })
-  win.dispose()
-  await tick()
-  assert.notEqual(store.get(MUTE), 'true')
-})
-
-test('plays, normalised, on completion, failure and requests', async () => {
+test('plays for completions, failures and the needs-you requests', async () => {
   const win = await load()
   for (const type of ['message.complete', 'error', 'approval.request', 'clarify.request', 'connection.request']) {
     await win.emit(type)
   }
   assert.equal(starts.length, 5)
-  assert.ok(Math.abs(starts[0] - 0.8 * (0.89 / 0.25)) < 1e-6)
 })
 
-test('stays quiet for replayed events, Stop, and a disabled request cue', async () => {
+test('stays quiet for replayed events, Stop, no-session errors and a disabled request cue', async () => {
   const win = await load()
   await win.emit('message.complete', { replayed: true })
   await win.emit('approval.request', { replayed: true })
   await win.emit('message.complete', { payload: { status: 'interrupted' } })
   await win.emit('error', { session_id: undefined })
-  store.set(CONFIG, JSON.stringify({ attention: false, schema: 2 }))
+  saveConfig({ attention: false })
   await win.emit('approval.request')
   assert.equal(starts.length, 0)
 })
 
-test('stays quiet when another window owns the cue', async () => {
+test('a second window does not double-play the same cue', async () => {
+  const first = await load()
+  const second = await load()
+
+  // Both windows hear the event; the shared lastPlayed clock lets one through.
+  first.emit('message.complete', {}, { fresh: false })
+  second.emit('message.complete', {}, { fresh: false })
+  await tick()
+  await tick()
+  assert.equal(starts.length, 1)
+})
+
+test('a file that cannot be decoded leaves the previous sound playing', async () => {
+  files.set('system-sound.txt', 'data:audio/wav;base64,AAAA')
+  saveConfig({ source: 'system', systemRev: 1 })
   const win = await load()
-  claimAnswer = false
   await win.emit('message.complete')
-  assert.equal(claims.length, 1)
+  assert.equal(starts.length, 1)
+
+  // A new save that turns out not to be audio.
+  files.set('system-sound.txt', 'data:audio/wav;base64,@@not-base64@@')
+  saveConfig({ source: 'system', systemRev: 2 })
+  rejectDecode = true
+  const warn = console.warn
+  console.warn = () => {}
+  try {
+    await win.emit('message.complete')
+  } finally {
+    console.warn = warn
+  }
+  assert.equal(starts.length, 1)
+})
+
+test('a custom source with no stored file is silent until a sound is chosen, then built-in plays', async () => {
+  saveConfig({ source: 'custom', customName: 'x.mp3', customRev: 1 })
+  const win = await load()
+  await win.emit('message.complete')
+  assert.equal(starts.length, 0)
+
+  saveConfig({ source: 'builtin' })
+  await win.emit('message.complete')
+  assert.equal(starts.length, 1)
+})
+
+test('dispose stops the plugin from playing later events', async () => {
+  const win = await load()
+  win.dispose()
+  await win.emit('message.complete')
   assert.equal(starts.length, 0)
 })

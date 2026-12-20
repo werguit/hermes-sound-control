@@ -1,40 +1,32 @@
 /**
- * Sound Control — volume and source picker for Hermes Desktop's turn-completion
- * cue.
+ * Sound Control — volume and source picker for Hermes Desktop's completion cue.
  *
  * Hermes' built-in completion chime is a soft Web Audio mix with a fixed
  * master gain; the app exposes no volume control and no way to reuse the
  * Windows notification sound. This plugin plays its own cue on
- * `message.complete`:
+ * `message.complete`, `error` and the needs-you requests:
  *
- *   - "Windows system sound": the default Windows notification sound is
- *     loaded with one click (C:\Windows\Media\Windows Notify System Generic.wav),
- *     or any other WAV from that folder through the native file dialog — the
- *     dialog opens directly in C:\Windows\Media;
+ *   - "Built-in chime": a short two-note chime synthesised with Web Audio, so
+ *     the plugin works out of the box with no file access at all;
+ *   - "Windows system sound": the user grants the folder with the sounds
+ *     through the SDK folder picker (`ctx.files.requestFolder`), picks a .wav
+ *     from the list the plugin reads with `ctx.files.list` / `readDataUrl`,
+ *     and the plugin copies it into its own data folder and gives the folder
+ *     grant back;
  *   - "My audio file": upload mp3 / wav / ogg / flac / m4a up to 2.5 MB.
  *
- * Every sound is peak-normalised to -1 dBFS before the volume slider is applied,
- * so a quiet system ding and a quiet recording both become usable and the
- * slider means the same thing for every source. Above 100% a soft limiter adds
- * loudness without clipping.
+ * Every sound is peak-normalised to -1 dBFS before the volume slider is
+ * applied, so a quiet system ding and a quiet recording both become usable and
+ * the slider means the same thing for every source. Above 100% a soft limiter
+ * adds loudness without clipping. A cue stops after 10 seconds.
  *
- * The cue also plays when Hermes needs the user (approval, question, connection
- * request): the mute below silences Hermes' own sound for those too.
- *
- * While the plugin has a sound, it turns Hermes' own cues off by setting the
- * app's "Mute interface sounds" preference (the same store the Settings toggle
- * writes). The value to go back to is kept in `ctx.storage`, because the app
- * does not unload plugins on quit: a value held in memory would be lost and the
- * next start would mistake the plugin's own mute for the user's choice.
- *
- * Note: reading the fixed Windows media path and the dialog-chosen file uses
- * the app's `window.hermesDesktop.readFileDataUrl` bridge, because the SDK's
- * `ctx.files` door can only read a folder the user granted through a picker —
- * which asked a casual user to navigate to C:\Windows\Media by hand.
+ * The plugin does not change the app's own preferences: Hermes' built-in
+ * completion sound is turned off once by the user in Settings → Notifications
+ * → Completion Sound → None, and the settings page says so.
  */
 
 import { Button, ListRow, ToggleRow, usePluginI18n } from '@hermes/plugin-sdk'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { jsx, jsxs } from 'react/jsx-runtime'
 
 const ID = 'sound-control'
@@ -51,18 +43,16 @@ const MAX_VOLUME = 2
 /** A cue, not a player: longer files fade out here. */
 const MAX_PLAY_SECONDS = 10
 const FADE_SECONDS = 0.3
-const CONFIG_SCHEMA = 2
-const DEFAULTS = { source: 'system', volume: 0.8, systemName: '', customName: '', autoMute: true, attention: true }
-
-const SYSTEM_MEDIA_DIR = 'C:\\Windows\\Media'
-const SYSTEM_DEFAULT_PATH = 'C:\\Windows\\Media\\Windows Notify System Generic.wav'
-const SYSTEM_DEFAULT_NAME = 'Windows Notify System Generic.wav'
-
-/** The app's own "Mute interface sounds" preference: silences the built-in
- *  completion chime, wake/thinking cues and OS notification sounds. */
-const MUTE_KEY = 'hermes.desktop.hapticsMuted'
-/** `ctx.storage` key: `{ muted }`, the preference before this plugin set it. */
-const MUTE_RECORD = 'muteRestore'
+const WINDOWS_MEDIA_DIR = 'C:\\Windows\\Media'
+const DEFAULTS = {
+  source: 'builtin',
+  volume: 0.8,
+  systemName: '',
+  customName: '',
+  systemRev: 0,
+  customRev: 0,
+  attention: true
+}
 
 let ctxRef = null
 let disposed = false
@@ -72,15 +62,11 @@ let disposed = false
 const EN = {
   title: 'Notification sound',
   intro:
-    'Plays when an agent turn finishes or Hermes needs your answer. Choose a sound and its volume. While this plugin has a sound, it turns Hermes’ own notification sounds off automatically.',
+    'Plays when an agent turn finishes or Hermes needs your answer. Choose a sound and its volume.',
+  note: 'The plugin plays its own cue. Turn Hermes’ built-in completion sound off once: Settings → Notifications → Completion Sound → None.',
   volume: {
     title: 'Volume',
     description: 'Every sound is first brought to the same peak level. Above 100% it gets louder without clipping.'
-  },
-  automute: {
-    title: 'Mute Hermes’ own sounds',
-    description:
-      'Silences every Hermes sound, including OS notification sounds, while this plugin has a sound to play.'
   },
   attention: {
     title: 'Play when Hermes needs you',
@@ -88,16 +74,22 @@ const EN = {
   },
   source: {
     title: 'Sound source',
+    builtin: 'Built-in chime',
     system: 'Windows system sound',
     custom: 'My audio file'
   },
+  builtin: {
+    current: 'Short two-note chime generated by the plugin.',
+    hint: 'Works out of the box; adjust it with the volume slider.'
+  },
   system: {
-    current: name => (name ? `Current: ${name}` : 'No system sound chosen yet.'),
-    hint: 'The default is loaded with one click; “Other…” opens C:\\Windows\\Media directly.',
-    useDefault: 'Default Windows sound',
-    other: 'Other from Windows…',
-    otherTitle: 'Pick a Windows system sound',
-    saved: 'System sound saved.'
+    current: name => (name ? `Current: ${name}` : 'No Windows sound chosen yet.'),
+    hint: `Pick the folder with the sounds — usually ${WINDOWS_MEDIA_DIR}. In the dialog press Ctrl+L, paste the path, press Enter, then choose the folder.`,
+    pickFolder: 'Choose sound folder…',
+    choose: 'Sound',
+    use: 'Use this sound',
+    saved: 'System sound saved.',
+    noWavs: `No .wav files in that folder. Pick ${WINDOWS_MEDIA_DIR}.`
   },
   custom: {
     current: name => (name ? `Current: ${name}` : 'No file chosen yet.'),
@@ -113,22 +105,18 @@ const EN = {
     read: 'Could not read the file.',
     decode: 'This file is not audio Hermes can play.',
     write: 'Could not save the file.',
-    play: 'Could not play the sound.',
-    notFound: 'Windows’ notification sound was not found on this machine.'
+    play: 'Could not play the sound.'
   }
 }
 
 const RU = {
   title: 'Звук уведомлений',
   intro:
-    'Играет, когда агент завершает ход или Hermes ждёт вашего ответа. Выберите звук и громкость. Пока у плагина выбран звук, он сам выключает встроенные звуки уведомлений Hermes.',
+    'Играет, когда агент завершает ход или Hermes ждёт вашего ответа. Выберите звук и громкость.',
+  note: 'Плагин играет свой сигнал. Встроенный сигнал Hermes выключите один раз: Настройки → Уведомления → Completion Sound → Нет.',
   volume: {
     title: 'Громкость',
     description: 'Все звуки сначала приводятся к одному пиковому уровню. Выше 100% — громче, но без искажений от перегрузки.'
-  },
-  automute: {
-    title: 'Выключать встроенные звуки Hermes',
-    description: 'Глушит все звуки Hermes, включая звук системных уведомлений, пока у плагина есть свой звук.'
   },
   attention: {
     title: 'Играть, когда Hermes ждёт вас',
@@ -136,16 +124,22 @@ const RU = {
   },
   source: {
     title: 'Источник звука',
+    builtin: 'Встроенный сигнал',
     system: 'Системный звук Windows',
     custom: 'Свой файл'
   },
+  builtin: {
+    current: 'Короткий двухнотный сигнал, синтезируемый плагином.',
+    hint: 'Работает сразу; громкость меняется ползунком.'
+  },
   system: {
-    current: name => (name ? `Сейчас: ${name}` : 'Звук ещё не выбран.'),
-    hint: 'Стандартный звук подставляется одной кнопкой; «Другой…» сразу открывает C:\\Windows\\Media.',
-    useDefault: 'Стандартный звук Windows',
-    other: 'Другой из Windows…',
-    otherTitle: 'Выберите системный звук Windows',
-    saved: 'Системный звук сохранён.'
+    current: name => (name ? `Сейчас: ${name}` : 'Звук Windows ещё не выбран.'),
+    hint: `Выберите папку со звуками — обычно ${WINDOWS_MEDIA_DIR}. В диалоге нажмите Ctrl+L, вставьте путь, Enter и выберите папку.`,
+    pickFolder: 'Выбрать папку со звуками…',
+    choose: 'Звук',
+    use: 'Использовать этот звук',
+    saved: 'Системный звук сохранён.',
+    noWavs: `В этой папке нет .wav файлов. Нужна папка ${WINDOWS_MEDIA_DIR}.`
   },
   custom: {
     current: name => (name ? `Сейчас: ${name}` : 'Файл ещё не выбран.'),
@@ -161,8 +155,7 @@ const RU = {
     read: 'Не удалось прочитать файл.',
     decode: 'Этот файл не удаётся воспроизвести как звук.',
     write: 'Не удалось сохранить файл.',
-    play: 'Не удалось воспроизвести звук.',
-    notFound: 'Стандартный звук Windows не найден на этой машине.'
+    play: 'Не удалось воспроизвести звук.'
   }
 }
 
@@ -176,90 +169,6 @@ const saveConfig = patch => {
   const next = { ...loadConfig(), ...patch }
   ctxRef.storage.set('config', next)
   return next
-}
-
-/* -------------------------------------------------------------- auto-mute -- */
-
-function readMuteKey() {
-  try {
-    return localStorage.getItem(MUTE_KEY)
-  } catch {
-    return null
-  }
-}
-
-function writeMuteKey(value) {
-  try {
-    const old = localStorage.getItem(MUTE_KEY)
-
-    if (value === null) {
-      localStorage.removeItem(MUTE_KEY)
-    } else {
-      localStorage.setItem(MUTE_KEY, value)
-    }
-
-    if (typeof window !== 'undefined' && typeof StorageEvent === 'function') {
-      window.dispatchEvent(new StorageEvent('storage', { key: MUTE_KEY, oldValue: old, newValue: value }))
-    }
-  } catch {
-    // No storage (browser-hosted preview): the plugin still plays its cue.
-  }
-}
-
-/** Mute or restore. The record is shared by every window, so the first one to
- *  mute stores the user's value and the first one to unload restores it. */
-function applyAutoMute(on) {
-  const record = ctxRef.storage.get(MUTE_RECORD, null)
-  const muted = readMuteKey() === 'true'
-
-  if (on) {
-    if (!record) {
-      ctxRef.storage.set(MUTE_RECORD, { muted })
-    }
-
-    if (!muted) {
-      writeMuteKey('true')
-    }
-
-    return
-  }
-
-  if (!record) {
-    return
-  }
-
-  ctxRef.storage.remove(MUTE_RECORD)
-
-  if (muted && !record.muted) {
-    writeMuteKey('false')
-  }
-}
-
-let syncRun = 0
-
-/** Mute Hermes only while the selected source really has a sound: otherwise
- *  nothing at all would play. */
-async function syncMute() {
-  const run = ++syncRun
-  const cfg = loadConfig()
-  const on = cfg.autoMute !== false && Boolean(await readSoundData(cfg.source))
-
-  if (!disposed && run === syncRun) {
-    applyAutoMute(on)
-  }
-}
-
-/** 1.0.0 kept the previous mute value in memory only, so after a restart its
- *  own mute is indistinguishable from the user's. Someone who installed this to
- *  hear Hermes better most likely had sounds on: record that. */
-function migrateConfig() {
-  const stored = ctxRef.storage.get('config', null)
-
-  if (stored && stored.schema !== CONFIG_SCHEMA && stored.autoMute !== false && readMuteKey() === 'true') {
-    ctxRef.storage.set(MUTE_RECORD, { muted: false })
-  }
-
-  saveConfig({ schema: CONFIG_SCHEMA })
 }
 
 /* ----------------------------------------------------------------- audio -- */
@@ -306,15 +215,8 @@ function dataUrlBytes(dataUrl) {
   return bytes.buffer
 }
 
-/** Decode a data: URL and measure the gain that brings its peak to -1 dBFS. */
-async function prepareSound(dataUrl) {
-  const ac = getAudioContext()
-
-  if (!ac) {
-    throw new Error('no audio context')
-  }
-
-  const buffer = await ac.decodeAudioData(dataUrlBytes(dataUrl))
+/** Gain that brings the buffer's peak to -1 dBFS (capped at +26 dB). */
+function normaliseFor(buffer) {
   let peak = 0
 
   for (let channel = 0; channel < buffer.numberOfChannels; channel += 1) {
@@ -329,7 +231,58 @@ async function prepareSound(dataUrl) {
     }
   }
 
-  return { buffer, normalise: peak > 0 ? Math.min(MAX_NORMALISE, TARGET_PEAK / peak) : 1 }
+  return peak > 0 ? Math.min(MAX_NORMALISE, TARGET_PEAK / peak) : 1
+}
+
+/** Decode a data: URL and measure the gain that brings its peak to -1 dBFS. */
+async function prepareSound(dataUrl) {
+  const ac = getAudioContext()
+
+  if (!ac) {
+    throw new Error('no audio context')
+  }
+
+  const buffer = await ac.decodeAudioData(dataUrlBytes(dataUrl))
+
+  return { buffer, normalise: normaliseFor(buffer) }
+}
+
+/** The built-in cue: E5 then A5, a short sine pair with a fast attack and an
+ *  exponential tail. Synthesised here, so the plugin needs no bundled audio. */
+function buildBuiltinBuffer(ac) {
+  const rate = 44100
+  const seconds = 0.9
+  const buffer = ac.createBuffer(1, Math.floor(rate * seconds), rate)
+  const data = buffer.getChannelData(0)
+  const notes = [
+    { start: 0, freq: 659.25, dur: 0.3, gain: 0.42 },
+    { start: 0.16, freq: 987.77, dur: 0.6, gain: 0.36 }
+  ]
+  let peak = 0
+
+  for (const note of notes) {
+    const from = Math.floor(note.start * rate)
+    const to = Math.min(data.length, Math.floor((note.start + note.dur) * rate))
+
+    for (let i = from; i < to; i += 1) {
+      const t = (i - from) / rate
+      const env = Math.min(1, t * 900) * Math.exp(-t * 9)
+      const phase = 2 * Math.PI * note.freq * t
+      data[i] += note.gain * env * (Math.sin(phase) + 0.25 * Math.sin(2 * phase) * Math.exp(-t * 14))
+
+      if (Math.abs(data[i]) > peak) {
+        peak = Math.abs(data[i])
+      }
+    }
+  }
+
+  if (peak > 0.9) {
+    for (let i = 0; i < data.length; i += 1) {
+      data[i] *= 0.9 / peak
+    }
+  }
+
+  return buffer
 }
 
 /** Soft limiter for volumes above 1: lifts the quiet part (about +10 dB at 2)
@@ -445,39 +398,37 @@ async function saveSoundData(fileName, dataUrl) {
 /** `rev` changes with every saved file, in every window, so the decoded sound
  *  is reused until the user picks another one. */
 async function playCurrent(cfg) {
-  const key = `${cfg.source}:${(cfg.source === 'custom' ? cfg.customRev : cfg.systemRev) || 0}`
+  const key =
+    cfg.source === 'builtin'
+      ? 'builtin'
+      : `${cfg.source}:${(cfg.source === 'custom' ? cfg.customRev : cfg.systemRev) || 0}`
 
   if (!prepared || prepared.key !== key) {
-    const data = await readSoundData(cfg.source)
+    if (cfg.source === 'builtin') {
+      const ac = getAudioContext()
 
-    if (!data) {
-      throw new Error('no sound')
+      if (!ac) {
+        throw new Error('no audio context')
+      }
+
+      const buffer = buildBuiltinBuffer(ac)
+      prepared = { key, buffer, normalise: normaliseFor(buffer) }
+    } else {
+      const data = await readSoundData(cfg.source)
+
+      if (!data) {
+        throw new Error('no sound')
+      }
+
+      prepared = { key, ...(await prepareSound(data)) }
     }
-
-    prepared = { key, ...(await prepareSound(data)) }
   }
 
   await playPrepared(prepared, cfg.volume)
 }
 
-const desktopBridge = () => (typeof window === 'undefined' ? undefined : window.hermesDesktop)
-
-/** Every open window hears the same event; the app's main process picks the
- *  one that sounds. The key is this plugin's own, apart from the built-in cue. */
-async function ownsCue() {
-  const bridge = desktopBridge()
-
-  if (!bridge || typeof bridge.claimAmbientCue !== 'function') {
-    return true
-  }
-
-  try {
-    return (await bridge.claimAmbientCue(`sound:plugin:${ID}`)) !== false
-  } catch {
-    return true
-  }
-}
-
+/** Every window hears the same gateway event and stores share one clock across
+ *  windows, so clearing this gap here keeps a second window from double-playing. */
 async function cue() {
   const now = Date.now()
   const last = Number(ctxRef.storage.get('lastPlayed', 0)) || 0
@@ -488,10 +439,7 @@ async function cue() {
   }
 
   ctxRef.storage.set('lastPlayed', now)
-
-  if (await ownsCue()) {
-    await playCurrent(loadConfig())
-  }
+  await playCurrent(loadConfig())
 }
 
 function readFileAsDataUrl(file) {
@@ -503,30 +451,14 @@ function readFileAsDataUrl(file) {
   })
 }
 
-/** Read a file by absolute path through the app's bridge. Used only for the
- *  fixed Windows media path and the file the user just chose in the native
- *  dialog; `ctx.files` cannot read an ungranted path and asking the user to
- *  grant C:\Windows\Media by hand was the wrong UX. */
-async function readPathAsDataUrl(path) {
-  try {
-    const bridge = desktopBridge()
-
-    if (!bridge || typeof bridge.readFileDataUrl !== 'function' || !path) {
-      return ''
-    }
-
-    const result = await bridge.readFileDataUrl(path)
-
-    return typeof result === 'string' && result.startsWith('data:') ? result : ''
-  } catch {
-    return ''
-  }
-}
-
 function baseName(path) {
   const parts = String(path).split(/[\\/]/)
 
-  return parts[parts.length - 1] || SYSTEM_DEFAULT_NAME
+  return parts[parts.length - 1] || 'sound.wav'
+}
+
+function isWav(entry) {
+  return Boolean(entry) && !entry.isDirectory && /\.wav$/i.test(entry.name || '')
 }
 
 /* -------------------------------------------------------------------- ui -- */
@@ -538,7 +470,23 @@ function SettingsPage() {
   const [cfg, setCfg] = useState(loadConfig)
   const [error, setError] = useState('')
   const [status, setStatus] = useState('')
+  const [grant, setGrant] = useState(null)
+  const [wavs, setWavs] = useState([])
+  const [wavChoice, setWavChoice] = useState('')
   const fileInput = useRef(null)
+  const grantRef = useRef(null)
+
+  grantRef.current = grant
+
+  useEffect(() => {
+    return () => {
+      const open = grantRef.current
+
+      if (open && ctxRef && ctxRef.files) {
+        void ctxRef.files.release(open.id)
+      }
+    }
+  }, [])
 
   const update = patch => {
     setError('')
@@ -546,8 +494,21 @@ function SettingsPage() {
     setCfg(saveConfig(patch))
   }
 
+  /** Release the folder grant and forget the list read from it. */
+  const closeFolder = async () => {
+    const open = grant
+
+    setGrant(null)
+    setWavs([])
+    setWavChoice('')
+
+    if (open && ctxRef && ctxRef.files) {
+      await ctxRef.files.release(open.id)
+    }
+  }
+
   /** Check that the sound plays before it replaces the old one: a file that
-   *  cannot be decoded would leave Hermes muted and this plugin silent. */
+   *  cannot be decoded would leave the plugin silent. */
   const storeSound = async (fileName, dataUrl, patch) => {
     if (dataUrl.length > MAX_STORED_CHARS) {
       setError(t('errors.tooBig'))
@@ -567,7 +528,6 @@ function SettingsPage() {
     }
 
     update(patch)
-    void syncMute()
     return true
   }
 
@@ -584,52 +544,91 @@ function SettingsPage() {
     }
   }
 
-  const loadDefaultSystem = async () => {
-    setError('')
-    setStatus('')
-
-    const data = await readPathAsDataUrl(SYSTEM_DEFAULT_PATH)
-
-    if (!data) {
-      setError(t('errors.notFound'))
-      return
+  const changeSource = async value => {
+    if (value !== 'system' && grant) {
+      await closeFolder()
     }
 
-    if (await storeSound(DATA_SYSTEM, data, { source: 'system', systemName: SYSTEM_DEFAULT_NAME, systemRev: Date.now() })) {
-      setStatus(t('system.saved'))
-    }
+    update({ source: value })
   }
 
-  const pickOtherSystem = async () => {
+  const pickSystemFolder = async () => {
     setError('')
     setStatus('')
 
-    const os = ctxRef && ctxRef.os
+    const files = ctxRef && ctxRef.files
 
-    if (!os || typeof os.pickOpenPath !== 'function') {
+    if (!files || typeof files.requestFolder !== 'function') {
       setError(t('errors.files'))
       return
     }
 
-    const path = await os.pickOpenPath({
-      defaultPath: SYSTEM_MEDIA_DIR,
-      filters: [{ name: 'WAV', extensions: ['wav'] }],
-      title: t('system.otherTitle')
-    })
+    const picked = await files.requestFolder()
 
-    if (!path) {
+    if (!picked || !picked.ok) {
+      setError(t('errors.files'))
       return
     }
 
-    const data = await readPathAsDataUrl(path)
+    if (!picked.folder) {
+      return
+    }
 
-    if (!data) {
+    const listed = await files.list(picked.folder.id)
+
+    if (!listed || !listed.ok) {
+      await files.release(picked.folder.id)
+      setError(t('errors.files'))
+      return
+    }
+
+    const found = listed.entries
+      .filter(isWav)
+      .map(entry => ({ name: entry.name, path: entry.path }))
+      .sort((a, b) => a.name.localeCompare(b.name))
+
+    if (!found.length) {
+      await files.release(picked.folder.id)
+      setError(t('system.noWavs'))
+      return
+    }
+
+    if (grant) {
+      await files.release(grant.id)
+    }
+
+    setGrant({ id: picked.folder.id, path: picked.folder.path })
+    setWavs(found)
+    setWavChoice(
+      (found.find(item => /notify system generic/i.test(item.name)) || found.find(item => /notify/i.test(item.name)) || found[0]).path
+    )
+  }
+
+  const useSystemSound = async () => {
+    setError('')
+    setStatus('')
+
+    if (!grant || !wavChoice) {
+      return
+    }
+
+    const files = ctxRef && ctxRef.files
+    const read = await files.readDataUrl(grant.id, wavChoice)
+
+    if (!read || !read.ok) {
       setError(t('errors.read'))
       return
     }
 
-    if (await storeSound(DATA_SYSTEM, data, { source: 'system', systemName: baseName(path), systemRev: Date.now() })) {
+    const ok = await storeSound(DATA_SYSTEM, read.url, {
+      source: 'system',
+      systemName: baseName(wavChoice),
+      systemRev: Date.now()
+    })
+
+    if (ok) {
       setStatus(t('system.saved'))
+      await closeFolder()
     }
   }
 
@@ -658,14 +657,15 @@ function SettingsPage() {
       return
     }
 
-    if (await storeSound(DATA_CUSTOM, dataUrl, { source: 'custom', customName: file.name, customRev: Date.now() })) {
+    if (
+      await storeSound(DATA_CUSTOM, dataUrl, {
+        source: 'custom',
+        customName: file.name,
+        customRev: Date.now()
+      })
+    ) {
       setStatus(t('status.saved'))
     }
-  }
-
-  const toggleAutoMute = on => {
-    update({ autoMute: on })
-    void syncMute()
   }
 
   const volumeRow = jsx(ListRow, {
@@ -695,53 +695,61 @@ function SettingsPage() {
       className: `min-w-56 ${control}`,
       value: cfg.source,
       'aria-label': t('source.title'),
-      onChange: event => {
-        update({ source: event.target.value })
-        void syncMute()
-      },
+      onChange: event => void changeSource(event.target.value),
       children: [
+        jsx('option', { value: 'builtin', children: t('source.builtin') }, 'builtin'),
         jsx('option', { value: 'system', children: t('source.system') }, 'system'),
         jsx('option', { value: 'custom', children: t('source.custom') }, 'custom')
       ]
     })
   })
 
-  const autoMuteRow = jsx(ToggleRow, {
-    label: t('automute.title'),
-    description: t('automute.description'),
-    checked: cfg.autoMute !== false,
-    onChange: toggleAutoMute
+  const builtinRow = jsx(ListRow, {
+    title: t('builtin.current'),
+    description: t('builtin.hint')
   })
 
-  const attentionRow = jsx(ToggleRow, {
-    label: t('attention.title'),
-    description: t('attention.description'),
-    checked: cfg.attention !== false,
-    onChange: on => update({ attention: on })
-  })
-
-  const systemRow = jsx(ListRow, {
-    title: t('system.current', cfg.systemName),
-    description: t('system.hint'),
-    action: jsxs('div', {
-      className: 'flex items-center gap-2',
-      children: [
-        jsx(Button, {
+  const systemRow = jsxs('div', {
+    className: 'flex flex-col gap-2',
+    children: [
+      jsx(ListRow, {
+        title: t('system.current', cfg.systemName),
+        description: t('system.hint'),
+        action: jsx(Button, {
           type: 'button',
           size: 'sm',
           variant: 'outline',
-          onClick: loadDefaultSystem,
-          children: t('system.useDefault')
-        }),
-        jsx(Button, {
-          type: 'button',
-          size: 'sm',
-          variant: 'outline',
-          onClick: pickOtherSystem,
-          children: t('system.other')
+          onClick: pickSystemFolder,
+          children: t('system.pickFolder')
         })
-      ]
-    })
+      }),
+      grant
+        ? jsx(ListRow, {
+            title: grant.path,
+            action: jsxs('div', {
+              className: 'flex items-center gap-2',
+              children: [
+                jsx('select', {
+                  className: `max-w-64 ${control}`,
+                  value: wavChoice,
+                  'aria-label': t('system.choose'),
+                  onChange: event => setWavChoice(event.target.value),
+                  children: wavs.map(item =>
+                    jsx('option', { value: item.path, children: item.name }, item.path)
+                  )
+                }),
+                jsx(Button, {
+                  type: 'button',
+                  size: 'sm',
+                  variant: 'outline',
+                  onClick: useSystemSound,
+                  children: t('system.use')
+                })
+              ]
+            })
+          })
+        : null
+    ]
   })
 
   const customRow = jsx(ListRow, {
@@ -768,15 +776,22 @@ function SettingsPage() {
     })
   })
 
+  const attentionRow = jsx(ToggleRow, {
+    label: t('attention.title'),
+    description: t('attention.description'),
+    checked: cfg.attention !== false,
+    onChange: on => update({ attention: on })
+  })
+
   return jsxs('div', {
     className: 'flex flex-col gap-3',
     children: [
       jsx('p', { className: 'px-1 text-sm text-muted-foreground', children: t('intro') }),
       volumeRow,
       sourceRow,
-      cfg.source === 'system' ? systemRow : customRow,
+      cfg.source === 'builtin' ? builtinRow : cfg.source === 'system' ? systemRow : customRow,
       attentionRow,
-      autoMuteRow,
+      jsx('p', { className: 'px-1 text-sm text-muted-foreground', children: t('note') }),
       status ? jsx('p', { className: 'px-1 text-sm text-muted-foreground', children: status }) : null,
       error ? jsx('p', { className: 'px-1 text-sm text-destructive', children: error }) : null
     ]
@@ -793,11 +808,9 @@ const plugin = {
     ctxRef = ctx
     ctx.i18n && ctx.i18n.register(LOCALES)
 
-    migrateConfig()
-
     ctx.onDispose(() => {
       disposed = true
-      applyAutoMute(false)
+      prepared = null
 
       if (audioCtx) {
         void audioCtx.close().catch(() => {})
@@ -848,22 +861,6 @@ const plugin = {
 
     registerPage()
     ctx.i18n && ctx.i18n.onLocaleChange && ctx.i18n.onLocaleChange(registerPage)
-
-    // First run: pick up the default Windows sound so Test works right away,
-    // then mute Hermes' own cues while we have something to play.
-    void (async () => {
-      const cfg = loadConfig()
-
-      if (cfg.source === 'system' && !(await readSoundData('system'))) {
-        const data = await readPathAsDataUrl(SYSTEM_DEFAULT_PATH)
-
-        if (data && !disposed && (await saveSoundData(DATA_SYSTEM, data))) {
-          saveConfig({ systemName: SYSTEM_DEFAULT_NAME, systemRev: Date.now() })
-        }
-      }
-
-      await syncMute()
-    })()
   }
 }
 

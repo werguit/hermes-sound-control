@@ -1,15 +1,18 @@
 # sound-control
 
-Volume control and sound picker for the Hermes Desktop turn-completion cue.
+Volume control and sound picker for the Hermes Desktop completion cue.
 
 Hermes' built-in completion chime is a soft Web Audio mix with a fixed master
 gain: there is no volume slider and no way to reuse the Windows notification
-sound. This desktop plugin replaces the cue with its own playback:
+sound. This desktop plugin plays its own cue on `message.complete`, `error` and
+the needs-you requests:
 
-- **Windows system sound** — one click loads the default Windows notification
-  sound (`C:\Windows\Media\Windows Notify System Generic.wav`); **Other from
-  Windows…** opens the native file dialog directly in `C:\Windows\Media` so any
-  other system WAV can be picked without navigating there by hand.
+- **Built-in chime** — a short two-note chime synthesised with Web Audio. Works
+  on first start with no file access at all, so **Test** plays right away.
+- **Windows system sound** — choose the folder with the sounds (usually
+  `C:\Windows\Media`; in the dialog press Ctrl+L, paste the path, Enter), the
+  plugin lists its `.wav` files, you pick one and it stores a copy in its own
+  data folder and gives the folder grant back.
 - **My audio file** — upload an `mp3`, `wav`, `ogg`, `flac` or `m4a` file up to
   2.5 MB.
 - **Volume** — 0–200%. Every sound is peak-normalised to −1 dBFS before the
@@ -17,18 +20,17 @@ sound. This desktop plugin replaces the cue with its own playback:
   for every source. Above 100% a soft limiter adds loudness without clipping.
 - **Play when Hermes needs you** (on by default) — the cue also plays for
   approvals, questions and connection requests.
-- **Mute Hermes' own sounds** (on by default) — while the selected source has a
-  sound, the plugin turns on the app's own *Mute interface sounds* preference.
-  That silences every Hermes sound, including OS notification sounds. The
-  previous value is restored when the plugin is disabled.
 
 Sounds longer than 10 seconds fade out. A turn you stop yourself plays nothing.
 
+The plugin does not change the app's own settings. Turn Hermes' built-in
+completion sound off once in **Settings → Notifications → Completion Sound →
+None**; the plugin's settings page reminds you. Until then both cues play.
+
 ## Requirements
 
-- Hermes Desktop 1.0.0 or newer (uses `ctx.storage`, `ctx.i18n`,
-  `ctx.os`, `ctx.files`, `ctx.onEvent` and `ctx.registerSettingsPage` from the
-  desktop plugin SDK).
+- Hermes Desktop 1.0.0 or newer (`ctx.storage`, `ctx.i18n`, `ctx.files`,
+  `ctx.onEvent` and `ctx.registerSettingsPage` from the desktop plugin SDK).
 
 ## Install
 
@@ -39,40 +41,40 @@ desktop-plugins folder:
 <HERMES_HOME>/desktop-plugins/sound-control/plugin.js
 ```
 
-The app hot-reloads the file. On first load the plugin stores the default
-Windows notification sound and mutes Hermes' own cues, so **Test** works right
-away. Open **Settings → Plugins → Notification sound** to change the sound or
-the volume.
+The app hot-reloads the file. Open **Settings → Plugins → Notification sound**
+to change the sound or the volume.
 
 ## How it works
 
 - Subscribes to `message.complete`, `error`, `approval.request`,
   `clarify.request` and `connection.request` through `ctx.onEvent`. Events
-  replayed after a reconnect are ignored; cues closer than 1200 ms merge.
-- With several windows open, Hermes' main process picks the one that plays
-  (`claimAmbientCue`).
+  replayed after a reconnect are ignored; a stopped turn is quiet; cues closer
+  than 1200 ms merge into one.
+- Every open window hears the same event, so the cue keeps a shared `lastPlayed`
+  timestamp in `ctx.storage` (one store for all windows) and a second window
+  lets the first one's cue through.
 - Sounds are decoded with Web Audio once and reused until you pick another. A
   file that cannot be decoded is refused before it replaces the current sound.
+- The built-in chime is synthesised at runtime (two decaying sine notes) — no
+  bundled audio, so no third-party sound licence.
 - Config lives in `ctx.storage` under `config`; sound files live in the
   plugin's data folder as data URLs (`system-sound.txt`, `custom-sound.txt`).
-- Auto-mute writes the `hermes.desktop.hapticsMuted` preference through the
-  same storage event path the app's Settings toggle uses, so the change applies
-  live to every open window. The value to restore is kept in `ctx.storage`, so it
-  survives an app restart.
+- A Windows sound is imported through the SDK's granted-folder door:
+  `ctx.files.requestFolder()` → `ctx.files.list()` → `ctx.files.readDataUrl()`.
+  The grant is released right after the import (or when the source changes), so
+  the plugin keeps access to nothing but its own data folder.
 - UI copy ships in English and Russian; the app's language picks the bundle.
 
 ## Notes
 
-- Password, secret and vault prompts reach the app as requests that plugins cannot
-  hear, so they make no sound while Hermes' own sounds are muted.
-- Disable the plugin before deleting its file while Hermes is closed. Otherwise
-  turn *Mute interface sounds* off by hand in Settings → Notifications.
-- `window.hermesDesktop.readFileDataUrl` is used only for the fixed Windows
-  media path and the file the user just chose in the native dialog. The SDK's
-  `ctx.files` door can only read a folder the user granted through a picker,
-  and asking a casual user to find `C:\Windows\Media` in a folder dialog was
-  the wrong experience. Everything else stays on the SDK surface.
-- No network calls, no agent tools, no Python half.
+- Everything goes through the desktop plugin SDK: no `window.hermesDesktop`
+  bridge calls, no writes to app-wide preferences, no DOM queries, no network
+  calls, no agent tools, no Python half.
+- The SDK's folder picker opens where the file dialog was last used; the
+  settings page tells the user to paste `C:\Windows\Media` into its address bar
+  (Ctrl+L).
+- While Hermes' own sounds are on, the built-in chime and this plugin's cue both
+  play; turning the built-in one to None is a one-time manual step.
 
 ## Screenshots
 

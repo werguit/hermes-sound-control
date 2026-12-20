@@ -51,7 +51,7 @@
   .row:first-of-type { border-top: 0; }
   .rtext { min-width: 0; }
   .rtitle { font-size: 13.5px; font-weight: 550; color: #17171a; }
-  .rdesc { margin-top: 3px; font-size: 12.5px; line-height: 1.4; color: #8a8a90; max-width: 500px; }
+  .rdesc { margin-top: 3px; font-size: 12.5px; line-height: 1.4; color: #8a8a90; max-width: 520px; }
   .controls { display: flex; align-items: center; gap: 10px; flex: 0 0 auto; }
   .btn {
     height: 30px; padding: 0 11px; border: 1px solid #d9d9dc; border-radius: 8px; background: #fbfbfb;
@@ -72,7 +72,7 @@
   .select .chev { color: #8a8a90; display: flex; }
   .toggle { width: 36px; height: 20px; border-radius: 999px; background: #4c8dff; position: relative; flex: 0 0 36px; }
   .toggle .knob { position: absolute; right: 2px; top: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(20,20,30,.18); }
-  .foot { margin: 16px 2px 0; font-size: 12px; color: #8a8a90; }
+  .foot { margin: 16px 2px 0; font-size: 12px; color: #8a8a90; max-width: 860px; line-height: 1.45; }
 </style>
 </head>
 <body>
@@ -92,7 +92,7 @@
     </header>
     <div class="body">
       <div class="card">
-        <p class="intro">Plays when an agent turn finishes or Hermes needs your answer. Choose a sound and its volume. While this plugin has a sound, it turns Hermes’ own notification sounds off automatically.</p>
+        <p class="intro">Plays when an agent turn finishes or Hermes needs your answer. Choose a sound and its volume.</p>
         <div class="row">
           <div class="rtext"><div class="rtitle">Volume</div><div class="rdesc">Every sound is first brought to the same peak level. Above 100% it gets louder without clipping.</div></div>
           <div class="controls">
@@ -108,22 +108,17 @@
           </div>
         </div>
         <div class="row">
-          <div class="rtext"><div class="rtitle">Current: Windows Notify System Generic.wav</div><div class="rdesc">The default is loaded with one click; “Other…” opens C:\Windows\Media directly.</div></div>
+          <div class="rtext"><div class="rtitle">Current: Windows Notify System Generic.wav</div><div class="rdesc">Pick the folder with the sounds — usually C:\Windows\Media. In the dialog press Ctrl+L, paste the path, press Enter, then choose the folder.</div></div>
           <div class="controls">
-            <span class="btn">Default Windows sound</span>
-            <span class="btn">Other from Windows…</span>
+            <span class="btn">Choose sound folder…</span>
           </div>
         </div>
         <div class="row">
           <div class="rtext"><div class="rtitle">Play when Hermes needs you</div><div class="rdesc">Approvals, questions and connection requests.</div></div>
           <div class="controls"><div class="toggle"><div class="knob"></div></div></div>
         </div>
-        <div class="row">
-          <div class="rtext"><div class="rtitle">Mute Hermes’ own sounds</div><div class="rdesc">Silences every Hermes sound, including OS notification sounds, while this plugin has a sound to play.</div></div>
-          <div class="controls"><div class="toggle"><div class="knob"></div></div></div>
-        </div>
       </div>
-      <p class="foot">Sounds longer than 10 seconds fade out. A turn you stop yourself plays nothing.</p>
+      <p class="foot">The plugin plays its own cue. Turn Hermes’ built-in completion sound off once: Settings → Notifications → Completion Sound → None.</p>
     </div>
   </main>
 </div>
